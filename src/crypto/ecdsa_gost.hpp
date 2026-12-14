@@ -4,7 +4,7 @@
 
 class ECDSAGost {
 public:
-    // Генерация пары ключей (упрощённо — заглушка)
+    // Генерация пары ключей 
     static void generate_keypair(std::string& priv_hex, std::string& pub_hex);
 
     // Подпись хеша (32 байта)
