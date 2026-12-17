@@ -83,23 +83,24 @@ void Magma::decrypt_block(const uint8_t in[8], uint8_t out[8]) {
     out[6] = (n1 >> 16) & 0xFF; out[7] = (n1 >> 24) & 0xFF;
 }
 
-// Шифрование данных произвольной длины в режиме CBC
+// Шифрование данных произвольной длины в режиме CBC с PKCS#7 паддингом.
+// PKCS#7 добавляет N байт со значением N, где N = 8 - (len % 8).
+// Если длина кратна 8, добавляется полный блок из 8 байт 0x08 —
+// это необходимо, чтобы при расшифровании однозначно определить размер паддинга.
 std::vector<uint8_t> Magma::encrypt(const std::vector<uint8_t>& data) {
-    // Дополняем данные нулями до кратности 8 байтам
-    size_t len = data.size();
-    size_t padded_len = (len + 7) & ~7ULL;
+    size_t pad = 8 - (data.size() % 8);
     std::vector<uint8_t> buf = data;
-    buf.resize(padded_len, 0);
+    buf.resize(data.size() + pad, static_cast<uint8_t>(pad));
 
-    std::vector<uint8_t> out(padded_len);
-    uint64_t chain = iv_;  // Цепочка блоков для CBC
+    std::vector<uint8_t> out(buf.size());
+    uint64_t chain = iv_;  // Цепочка блоков для CBC (для первого блока — IV)
 
-    for (size_t i = 0; i < padded_len; i += 8) {
+    for (size_t i = 0; i < buf.size(); i += 8) {
         uint8_t block[8];
         std::memcpy(block, buf.data() + i, 8);
 
         if (mode_ == "CBC") {
-            // XOR текущего блока с предыдущим шифротекстом (или IV для первого блока)
+            // XOR текущего открытого блока с предыдущим шифротекстом (или IV)
             uint64_t b = 0;
             for (int j = 0; j < 8; ++j) b |= (uint64_t)block[j] << (8 * j);
             b ^= chain;
@@ -109,7 +110,7 @@ std::vector<uint8_t> Magma::encrypt(const std::vector<uint8_t>& data) {
         encrypt_block(block, out.data() + i);
 
         if (mode_ == "CBC") {
-            // Сохраняем зашифрованный блок для цепочки
+            // Сохраняем зашифрованный блок для следующей итерации CBC-цепочки
             chain = 0;
             for (int j = 0; j < 8; ++j) chain |= (uint64_t)out[i + j] << (8 * j);
         }
@@ -117,10 +118,12 @@ std::vector<uint8_t> Magma::encrypt(const std::vector<uint8_t>& data) {
     return out;
 }
 
-// Расшифрование данных в режиме CBC
+// Расшифрование данных в режиме CBC со снятием PKCS#7 паддинга.
+// Проверяет корректность паддинга: последний байт задаёт его длину,
+// и все байты паддинга должны быть равны этому значению.
 std::vector<uint8_t> Magma::decrypt(const std::vector<uint8_t>& data) {
-    if (data.size() % 8 != 0)
-        throw std::invalid_argument("Magma ciphertext length must be multiple of 8");
+    if (data.empty() || data.size() % 8 != 0)
+        throw std::invalid_argument("Magma ciphertext length must be positive multiple of 8");
 
     std::vector<uint8_t> out(data.size());
     uint64_t chain = iv_;
@@ -135,13 +138,24 @@ std::vector<uint8_t> Magma::decrypt(const std::vector<uint8_t>& data) {
             for (int j = 0; j < 8; ++j) b |= (uint64_t)block[j] << (8 * j);
             b ^= chain;
             for (int j = 0; j < 8; ++j) block[j] = (b >> (8 * j)) & 0xFF;
-            // Сохраняем текущий шифротекст для цепочки
+            // Сохраняем текущий шифротекст для следующей итерации
             chain = 0;
             for (int j = 0; j < 8; ++j) chain |= (uint64_t)data[i + j] << (8 * j);
         }
 
         std::memcpy(out.data() + i, block, 8);
     }
+
+    // Снятие PKCS#7 паддинга
+    uint8_t pad = out.back();
+    if (pad < 1 || pad > 8)
+        throw std::invalid_argument("Invalid PKCS#7 padding: pad value out of range");
+    // Проверяем, что все pad байт в хвосте равны pad
+    for (size_t i = out.size() - pad; i < out.size(); ++i) {
+        if (out[i] != pad)
+            throw std::invalid_argument("Invalid PKCS#7 padding: inconsistent bytes");
+    }
+    out.resize(out.size() - pad);
     return out;
 }
 

@@ -515,7 +515,7 @@ void MainWindow::verify_2fa() {
     QString prev = QString::fromStdString(CryptoManager::totp_code(secret_hex.toStdString(), now - 30));
     QString next = QString::fromStdString(CryptoManager::totp_code(secret_hex.toStdString(), now + 30));
 
-    log_->append(QString("ПК вычисляет: %1 (допуск: %2 / %3)").arg(expected, prev, next));
+    
 
     // Если код совпадает с любым из трёх окон — аутентификация успешна
     if (input == expected || input == prev || input == next) {
